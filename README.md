@@ -4,7 +4,7 @@ PulseLane is open-source, free and diverse rhytm game which introduces community
 
 ---
 ### Features
-1. Full community support - annyone can make a custom maps and upload it in-game so another players can enjoy and play them.
+1. Full community support - anyone can make a custom maps and upload it in-game so another players can enjoy and play them.
 2. In-game map editor - you can create your own beatmap and publish it! *[Currently early-WIP]*
 3. In-game beatmaps browser and downloader.
 4. Core gameplay idea heavy-inspired by Project Sekai: Colorful Stage! and Sonolus.

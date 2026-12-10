@@ -73,6 +73,10 @@ class BgmAudioPlayer(
         if (audioTrack == null) prepare()
 
         clock.start(startSongTimeSeconds = -leadInSeconds)
+        if (running.get()) {
+            // Restart on an already-running audio thread: rewind BGM to the very beginning.
+            seekTargetSample.set(0)
+        }
         paused.set(false)
         if (running.compareAndSet(false, true)) {
             val thread = Thread({ runAudioLoop() }, "PulseLane-BGM-Audio")

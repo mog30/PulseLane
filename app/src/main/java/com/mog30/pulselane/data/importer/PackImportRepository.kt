@@ -2,6 +2,7 @@ package com.mog30.pulselane.data.importer
 
 import android.content.ContentResolver
 import android.net.Uri
+import com.mog30.pulselane.core.model.sonolus.LevelDataJson
 import com.mog30.pulselane.core.model.sonolus.SonolusJson
 import com.mog30.pulselane.data.db.PulseLaneDatabase
 import com.mog30.pulselane.data.db.entity.BackgroundPackEntity
@@ -10,9 +11,16 @@ import com.mog30.pulselane.data.db.entity.LevelEntity
 import com.mog30.pulselane.data.db.entity.LevelSourceFormat
 import com.mog30.pulselane.data.db.entity.ParticlePackEntity
 import com.mog30.pulselane.data.db.entity.SkinPackEntity
+import com.mog30.pulselane.data.parser.chart.ChartToLevelDataSerializer
 import com.mog30.pulselane.data.parser.scp.ScpUnpackResult
 import com.mog30.pulselane.data.parser.scp.ScpUnpacker
+import com.mog30.pulselane.data.parser.sus.SusParser
+import com.mog30.pulselane.data.parser.sus.SusToChartConverter
+import com.mog30.pulselane.data.parser.usc.UscParser
+import com.mog30.pulselane.data.parser.usc.UscToChartConverter
+import com.mog30.pulselane.data.storage.PackCategory
 import com.mog30.pulselane.data.storage.PackStorageManager
+import com.mog30.pulselane.engine.difficulty.DifficultyCalculator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,6 +48,99 @@ class PackImportRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    suspend fun importIncomingRequest(
+        contentResolver: ContentResolver,
+        request: IncomingImportRequest,
+        preferredLocale: String = "en",
+    ): ScpImportSummary = when (request.fileType) {
+        ImportFileType.SCP -> importScpFromUri(contentResolver, request.uri, preferredLocale)
+        ImportFileType.USC, ImportFileType.SUS -> {
+            importStandaloneChartFromUri(contentResolver, request.uri, request.fileType, request.displayName)
+        }
+        ImportFileType.UNKNOWN -> {
+            runCatching { importScpFromUri(contentResolver, request.uri, preferredLocale) }
+                .getOrElse {
+                    importStandaloneChartFromUri(
+                        contentResolver,
+                        request.uri,
+                        ImportFileType.USC,
+                        request.displayName,
+                    )
+                }
+        }
+    }
+
+    suspend fun importStandaloneChartFromUri(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        fileType: ImportFileType,
+        displayName: String? = null,
+    ): ScpImportSummary = withContext(ioDispatcher) {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Unable to open input stream for URI: $uri")
+        importStandaloneChartBytes(bytes, fileType, displayName)
+    }
+
+    suspend fun importStandaloneChartBytes(
+        bytes: ByteArray,
+        fileType: ImportFileType,
+        displayName: String? = null,
+    ): ScpImportSummary = withContext(ioDispatcher) {
+        val text = bytes.toString(Charsets.UTF_8)
+        val rawTitle = displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Imported Chart"
+        val chart = when (fileType) {
+            ImportFileType.SUS -> {
+                val sus = SusParser.parse(text)
+                SusToChartConverter.convert(sus)
+            }
+            else -> {
+                val usc = UscParser.parse(text)
+                UscToChartConverter.convert(usc)
+            }
+        }
+        val levelData = ChartToLevelDataSerializer.serialize(chart)
+        val difficulty = DifficultyCalculator.calculate(levelData)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hash = digest.joinToString("") { "%02x".format(it) }
+        val packId = "chart_${hash.take(16)}"
+        val levelJsonBytes = SonolusJson.instance.encodeToString(LevelDataJson.serializer(), levelData).toByteArray(Charsets.UTF_8)
+        val stored = storageManager.writeBytesAtomically(PackCategory.LEVELS, packId, "level_data.json", levelJsonBytes)
+        val now = clock()
+        val format = if (fileType == ImportFileType.SUS) LevelSourceFormat.SUS else LevelSourceFormat.USC
+
+        database.levelDao().upsert(
+            LevelEntity(
+                id = packId,
+                name = packId,
+                title = rawTitle,
+                artists = "",
+                author = "Imported ($format)",
+                description = "Standalone $format chart (${difficulty.noteCount} notes)",
+                tagsJson = "[]",
+                authorRating = null,
+                calculatedRating = difficulty.rating.toFloat(),
+                useAutoRating = true,
+                bgmOffsetMs = levelData.bgmOffset * 1000.0,
+                sourceFormat = format,
+                dataPath = stored.relativePath,
+                bgmPath = "",
+                coverPath = null,
+                previewPath = null,
+                contentHash = hash,
+                importedAtMillis = now,
+                updatedAtMillis = now,
+            ),
+        )
+        ScpImportSummary(
+            importedLevels = 1,
+            importedSkins = 0,
+            importedEffects = 0,
+            importedParticles = 0,
+            importedBackgrounds = 0,
+            warnings = listOf("Standalone $format chart imported without BGM audio."),
+        )
+    }
+
     suspend fun importScpFromUri(
         contentResolver: ContentResolver,
         uri: Uri,
@@ -85,6 +186,9 @@ class PackImportRepository(
                 ListSerializer(String.serializer()),
                 tagTitles,
             )
+            val calculatedRating = runCatching {
+                DifficultyCalculator.calculate(level.data).rating.toFloat()
+            }.getOrNull()
             val entity = LevelEntity(
                 id = level.packId,
                 name = level.item.name,
@@ -94,7 +198,7 @@ class PackImportRepository(
                 description = level.item.description.resolve(preferredLocale),
                 tagsJson = tagsJson,
                 authorRating = level.item.rating,
-                calculatedRating = null,
+                calculatedRating = calculatedRating,
                 useAutoRating = level.item.rating == null,
                 bgmOffsetMs = level.data.bgmOffset * 1000.0,
                 sourceFormat = LevelSourceFormat.SCP,

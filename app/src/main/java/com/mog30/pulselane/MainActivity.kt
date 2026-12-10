@@ -11,55 +11,46 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.mog30.pulselane.data.importer.ImportFileTypeDetector
-import com.mog30.pulselane.data.importer.IncomingImportRequest
+import com.mog30.pulselane.ui.gameplay.GameplayScreen
+import com.mog30.pulselane.ui.library.LibraryScreen
+import com.mog30.pulselane.ui.result.ResultScreen
+import com.mog30.pulselane.ui.settings.SettingsScreen
+import com.mog30.pulselane.ui.state.AppRoute
+import com.mog30.pulselane.ui.state.PulseLaneAppController
 import com.mog30.pulselane.ui.theme.PulseLaneTheme
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingImportRequest by mutableStateOf<IncomingImportRequest?>(null)
+    private lateinit var appController: PulseLaneAppController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureDisplayAndWindow()
+
+        appController = PulseLaneAppController.create(applicationContext)
         handleIncomingIntent(intent)
 
         setContent {
             PulseLaneTheme {
-                PulseLaneBootstrapScreen(
-                    pendingImport = pendingImportRequest,
+                PulseLaneRoot(
+                    controller = appController,
                     onPickDocument = { uri ->
-                        pendingImportRequest = ImportFileTypeDetector.buildRequest(contentResolver, uri)
-                    },
-                    onDismissImport = {
-                        pendingImportRequest = null
+                        val req = ImportFileTypeDetector.buildRequest(contentResolver, uri)
+                        appController.importRequest(contentResolver, req)
                     },
                     onConfirmExit = { finish() },
                 )
@@ -77,6 +68,13 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applyImmersiveStickyMode()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::appController.isInitialized) {
+            appController.dispose()
         }
     }
 
@@ -116,17 +114,18 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
-        pendingImportRequest = ImportFileTypeDetector.buildRequest(contentResolver, uri)
+        val req = ImportFileTypeDetector.buildRequest(contentResolver, uri)
+        appController.importRequest(contentResolver, req)
     }
 }
 
 @Composable
-private fun PulseLaneBootstrapScreen(
-    pendingImport: IncomingImportRequest?,
+private fun PulseLaneRoot(
+    controller: PulseLaneAppController,
     onPickDocument: (android.net.Uri) -> Unit,
-    onDismissImport: () -> Unit,
     onConfirmExit: () -> Unit,
 ) {
+    val state by controller.uiState.collectAsState()
     var showExitDialog by remember { mutableStateOf(false) }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
@@ -137,74 +136,65 @@ private fun PulseLaneBootstrapScreen(
         }
     }
 
-    BackHandler {
-        showExitDialog = true
+    val launchImportPicker = {
+        openDocumentLauncher.launch(
+            arrayOf(
+                "application/octet-stream",
+                "application/zip",
+                "application/json",
+                "text/plain",
+                "*/*",
+            ),
+        )
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Card(
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "PulseLane",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "Native Android Rhythm Engine Scaffold • Stage 1.1",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    if (pendingImport != null) {
-                        Text(
-                            text = "Queued file: ${pendingImport.displayName ?: pendingImport.uri} (${pendingImport.fileType})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            onClick = {
-                                openDocumentLauncher.launch(
-                                    arrayOf(
-                                        "application/octet-stream",
-                                        "application/zip",
-                                        "application/json",
-                                        "text/plain",
-                                        "*/*",
-                                    ),
-                                )
-                            },
-                        ) {
-                            Text("Import .scp / .usc / .sus")
-                        }
-                        if (pendingImport != null) {
-                            TextButton(onClick = onDismissImport) {
-                                Text("Clear")
-                            }
-                        }
-                    }
-                }
+    when (val route = state.route) {
+        AppRoute.Library -> {
+            BackHandler { showExitDialog = true }
+            LibraryScreen(
+                state = state,
+                onSelectLevel = controller::selectLevel,
+                onSearchChange = controller::setSearchQuery,
+                onSortChange = controller::setSortOrder,
+                onToggleRatingMode = controller::toggleRatingMode,
+                onPlayLevel = controller::openGameplay,
+                onDeleteLevel = controller::deleteLevel,
+                onRequestImport = launchImportPicker,
+                onOpenSettings = controller::openSettings,
+                onDismissBanner = controller::dismissBanner,
+            )
+        }
+        is AppRoute.Gameplay -> {
+            val level = state.levels.firstOrNull { it.id == route.levelId }
+            if (level == null) {
+                controller.navigateToLibrary()
+            } else {
+                GameplayScreen(
+                    level = level,
+                    autoPlay = route.autoPlay,
+                    appState = state,
+                    storageManager = controller.storageManager,
+                    onFinished = controller::recordPlayResultAndShow,
+                    onExitToLibrary = controller::navigateToLibrary,
+                )
             }
+        }
+        is AppRoute.Result -> {
+            ResultScreen(
+                summary = route.summary,
+                palette = state.activePalette,
+                effectQuality = state.settings.uiEffectQuality,
+                onRetry = { controller.openGameplay(route.summary.levelId, route.summary.autoPlay) },
+                onBackToLibrary = controller::navigateToLibrary,
+            )
+        }
+        AppRoute.Settings -> {
+            SettingsScreen(
+                state = state,
+                onUpdateSettings = controller::updateSettings,
+                onRequestImport = launchImportPicker,
+                onBack = controller::navigateToLibrary,
+            )
         }
     }
 

@@ -13,6 +13,7 @@ import com.mog30.pulselane.core.model.sonolus.SkinDataJson
 import com.mog30.pulselane.core.model.sonolus.SkinItemJson
 import com.mog30.pulselane.core.model.sonolus.SonolusJson
 import com.mog30.pulselane.core.model.sonolus.SrlJson
+import com.mog30.pulselane.data.parser.extended.ExtendedSekaiConverter
 import com.mog30.pulselane.data.storage.PackCategory
 import com.mog30.pulselane.data.storage.PackStorageManager
 import com.mog30.pulselane.data.storage.StoredFileInfo
@@ -213,13 +214,20 @@ class ScpUnpacker(
                 return null
             }
 
-        val dataText = zip.getInputStream(dataEntry).use { GzipOrPlainJsonReader.readText(it) }
-        val levelData = SonolusJson.instance.decodeFromString(LevelDataJson.serializer(), dataText)
+        val rawDataText = zip.getInputStream(dataEntry).use { GzipOrPlainJsonReader.readText(it) }
+        val parsedLevelData = SonolusJson.instance.decodeFromString(LevelDataJson.serializer(), rawDataText)
+        val (levelData, dataBytes) = if (ExtendedSekaiConverter.isExtendedSekai(parsedLevelData)) {
+            val converted = ExtendedSekaiConverter.convert(parsedLevelData)
+            converted to SonolusJson.instance.encodeToString(LevelDataJson.serializer(), converted)
+                .toByteArray(StandardCharsets.UTF_8)
+        } else {
+            parsedLevelData to rawDataText.toByteArray(StandardCharsets.UTF_8)
+        }
         val storedData = storageManager.writeBytesAtomically(
             category = PackCategory.LEVELS,
             packId = packId,
             relativeFileName = "data.json",
-            bytes = dataText.toByteArray(StandardCharsets.UTF_8),
+            bytes = dataBytes,
         )
 
         val storedBgm = writeBinaryEntry(

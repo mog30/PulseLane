@@ -292,6 +292,23 @@ class GameWorld private constructor(
                     handleExpiredNote(note)
                 }
             }
+
+            // Emit EMPTY_LANE_HIT for unconsumed new touches within the 12-lane stage area
+            for (tIdx in 0 until inputSolver.touchCount) {
+                val touch = inputSolver.processedTouches[tIdx]
+                if (!touch.started || !inputSolver.isAllowedEmpty(touch.id)) continue
+                val lane = layout.touchToLane(touch.x, touch.y, StageScreenTransform.IDENTITY)
+                if (lane >= -6.0 && lane <= 6.0) {
+                    val snappedLane = kotlin.math.floor(lane) + 0.5
+                    events.emit(
+                        type = GameEventType.EMPTY_LANE_HIT,
+                        lane = snappedLane.coerceIn(-5.5, 5.5),
+                        size = 0.5,
+                        eventTime = now,
+                        combo = scoreAndLife.combo,
+                    )
+                }
+            }
         }
 
         // 7. Update simultaneous note lines

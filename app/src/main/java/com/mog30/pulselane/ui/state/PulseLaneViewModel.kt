@@ -3,6 +3,7 @@ package com.mog30.pulselane.ui.state
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.palette.graphics.Palette
 import com.mog30.pulselane.data.db.PulseLaneDatabase
 import com.mog30.pulselane.data.db.entity.BackgroundPackEntity
@@ -12,6 +13,8 @@ import com.mog30.pulselane.data.db.entity.ParticlePackEntity
 import com.mog30.pulselane.data.db.entity.PlayRecordEntity
 import com.mog30.pulselane.data.db.entity.SettingsEntity
 import com.mog30.pulselane.data.db.entity.SkinPackEntity
+import com.mog30.pulselane.data.editor.EditorProjectJson
+import com.mog30.pulselane.data.editor.EditorProjectRepository
 import com.mog30.pulselane.data.importer.IncomingImportRequest
 import com.mog30.pulselane.data.importer.PackImportRepository
 import com.mog30.pulselane.data.importer.ScpImportSummary
@@ -39,6 +42,7 @@ sealed interface AppRoute {
     data class Gameplay(val levelId: String, val autoPlay: Boolean = false) : AppRoute
     data class Result(val summary: PlayResultSummary) : AppRoute
     data object Settings : AppRoute
+    data class Editor(val project: EditorProjectJson) : AppRoute
 }
 
 enum class LevelSortOrder(val label: String) {
@@ -86,6 +90,8 @@ data class PulseLaneUiState(
     val activePalette: PaletteShaderColors = PaletteShaderColors.DEFAULT,
     val isImporting: Boolean = false,
     val statusBanner: String? = null,
+    val editorCoverPath: String? = null,
+    val editorBgmPath: String? = null,
 ) {
     val selectedLevel: LevelEntity?
         get() = levels.firstOrNull { it.id == selectedLevelId } ?: filteredLevels.firstOrNull()
@@ -168,6 +174,7 @@ class PulseLaneAppController(
     val database: PulseLaneDatabase,
     val storageManager: PackStorageManager,
     val importRepository: PackImportRepository,
+    val editorRepository: EditorProjectRepository = EditorProjectRepository(database, storageManager),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val paletteCache = CoverPaletteCache { path ->
@@ -320,6 +327,103 @@ class PulseLaneAppController(
 
     fun openSettings() {
         _uiState.update { it.copy(route = AppRoute.Settings) }
+    }
+
+    fun openEditor(levelId: String? = null) {
+        if (levelId == null) {
+            val fresh = EditorProjectJson()
+            _uiState.update {
+                it.copy(
+                    route = AppRoute.Editor(fresh),
+                    editorCoverPath = null,
+                    editorBgmPath = null,
+                )
+            }
+            return
+        }
+        val level = _uiState.value.levels.firstOrNull { it.id == levelId } ?: return
+        scope.launch {
+            val loaded = editorRepository.loadProject(level)
+            _uiState.update {
+                it.copy(
+                    route = AppRoute.Editor(loaded),
+                    editorCoverPath = loaded.coverPath,
+                    editorBgmPath = loaded.bgmPath.ifBlank { null },
+                )
+            }
+        }
+    }
+
+    fun importEditorCover(contentResolver: ContentResolver, projectId: String, uri: Uri) {
+        scope.launch {
+            runCatching {
+                editorRepository.copyCoverFromUri(projectId, uri, contentResolver)
+            }.fold(
+                onSuccess = { path ->
+                    _uiState.update { it.copy(editorCoverPath = path, statusBanner = "Cover attached") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusBanner = "Cover load failed: ${err.message ?: err.javaClass.simpleName}") }
+                },
+            )
+        }
+    }
+
+    fun importEditorBgm(contentResolver: ContentResolver, projectId: String, uri: Uri, displayName: String?) {
+        scope.launch {
+            runCatching {
+                editorRepository.copyBgmFromUri(projectId, uri, displayName, contentResolver)
+            }.fold(
+                onSuccess = { path ->
+                    _uiState.update { it.copy(editorBgmPath = path, statusBanner = "BGM attached") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusBanner = "BGM load failed: ${err.message ?: err.javaClass.simpleName}") }
+                },
+            )
+        }
+    }
+
+    suspend fun saveEditorProject(project: EditorProjectJson): Result<LevelEntity> =
+        runCatching {
+            val saved = editorRepository.saveProject(project)
+            _uiState.update { it.copy(selectedLevelId = saved.id) }
+            saved
+        }
+
+    fun saveEditorProjectAndTestPlay(project: EditorProjectJson) {
+        scope.launch {
+            saveEditorProject(project).fold(
+                onSuccess = { saved ->
+                    _uiState.update {
+                        it.copy(
+                            selectedLevelId = saved.id,
+                            route = AppRoute.Gameplay(saved.id, autoPlay = false),
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(statusBanner = "Test play save failed: ${err.message ?: err.javaClass.simpleName}")
+                    }
+                },
+            )
+        }
+    }
+
+    fun exportEditorProjectToUsc(contentResolver: ContentResolver, project: EditorProjectJson, uri: Uri) {
+        scope.launch {
+            runCatching {
+                editorRepository.exportUscToUri(project, uri, contentResolver)
+            }.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusBanner = "Exported ${project.title}.usc") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(statusBanner = "Export failed: ${err.message ?: err.javaClass.simpleName}") }
+                },
+            )
+        }
     }
 
     fun navigateToLibrary() {

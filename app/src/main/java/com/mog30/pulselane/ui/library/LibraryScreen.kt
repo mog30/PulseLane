@@ -76,6 +76,8 @@ fun LibraryScreen(
     onToggleRatingMode: (LevelEntity) -> Unit,
     onPlayLevel: (String, Boolean) -> Unit,
     onDeleteLevel: (String) -> Unit,
+    onCreateLevel: () -> Unit,
+    onEditLevel: (String) -> Unit,
     onRequestImport: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismissBanner: () -> Unit,
@@ -144,6 +146,12 @@ fun LibraryScreen(
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                     }
                     FilledTonalButton(
+                        onClick = onCreateLevel,
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Text("+ Create")
+                    }
+                    FilledTonalButton(
                         onClick = onRequestImport,
                         shape = RoundedCornerShape(18.dp),
                     ) {
@@ -190,6 +198,7 @@ fun LibraryScreen(
             if (state.levels.isEmpty()) {
                 EmptyLibraryOnboarding(
                     onRequestImport = onRequestImport,
+                    onCreateLevel = onCreateLevel,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -252,6 +261,7 @@ fun LibraryScreen(
                             state = state,
                             onToggleRatingMode = { onToggleRatingMode(selected) },
                             onPlay = { autoPlay -> onPlayLevel(selected.id, autoPlay) },
+                            onEdit = { onEditLevel(selected.id) },
                             onDelete = { onDeleteLevel(selected.id) },
                             modifier = Modifier
                                 .weight(0.55f)
@@ -267,6 +277,7 @@ fun LibraryScreen(
 @Composable
 private fun EmptyLibraryOnboarding(
     onRequestImport: () -> Unit,
+    onCreateLevel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -291,12 +302,21 @@ private fun EmptyLibraryOnboarding(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                    onClick = onRequestImport,
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                ) {
-                    Text("Import First Chart / Pack", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = onRequestImport,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    ) {
+                        Text("Import First Chart / Pack", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = onCreateLevel,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        Text("Create in Editor", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -367,6 +387,7 @@ private fun SelectedLevelHeroCard(
     state: PulseLaneUiState,
     onToggleRatingMode: () -> Unit,
     onPlay: (Boolean) -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -511,6 +532,13 @@ private fun SelectedLevelHeroCard(
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Text("AUTO", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onEdit,
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                ) {
+                    Text("Edit")
                 }
                 TextButton(onClick = onDelete) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)

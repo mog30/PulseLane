@@ -23,7 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.mog30.pulselane.data.editor.EditorProjectJson
 import com.mog30.pulselane.data.importer.ImportFileTypeDetector
+import com.mog30.pulselane.ui.editor.LevelEditorScreen
 import com.mog30.pulselane.ui.gameplay.GameplayScreen
 import com.mog30.pulselane.ui.library.LibraryScreen
 import com.mog30.pulselane.ui.result.ResultScreen
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
             PulseLaneTheme {
                 PulseLaneRoot(
                     controller = appController,
+                    contentResolver = contentResolver,
                     onPickDocument = { uri ->
                         val req = ImportFileTypeDetector.buildRequest(contentResolver, uri)
                         appController.importRequest(contentResolver, req)
@@ -122,17 +125,48 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PulseLaneRoot(
     controller: PulseLaneAppController,
+    contentResolver: android.content.ContentResolver,
     onPickDocument: (android.net.Uri) -> Unit,
     onConfirmExit: () -> Unit,
 ) {
     val state by controller.uiState.collectAsState()
     var showExitDialog by remember { mutableStateOf(false) }
+    var pendingMediaProjectId by remember { mutableStateOf<String?>(null) }
+    var pendingExportProject by remember { mutableStateOf<EditorProjectJson?>(null) }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
             onPickDocument(uri)
+        }
+    }
+
+    val pickCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val projId = pendingMediaProjectId
+        if (uri != null && projId != null) {
+            controller.importEditorCover(contentResolver, projId, uri)
+        }
+    }
+
+    val pickBgmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val projId = pendingMediaProjectId
+        if (uri != null && projId != null) {
+            val name = ImportFileTypeDetector.resolveDisplayName(contentResolver, uri)
+            controller.importEditorBgm(contentResolver, projId, uri, name)
+        }
+    }
+
+    val exportUscLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val proj = pendingExportProject
+        if (uri != null && proj != null) {
+            controller.exportEditorProjectToUsc(contentResolver, proj, uri)
         }
     }
 
@@ -159,6 +193,8 @@ private fun PulseLaneRoot(
                 onToggleRatingMode = controller::toggleRatingMode,
                 onPlayLevel = controller::openGameplay,
                 onDeleteLevel = controller::deleteLevel,
+                onCreateLevel = { controller.openEditor(null) },
+                onEditLevel = { controller.openEditor(it) },
                 onRequestImport = launchImportPicker,
                 onOpenSettings = controller::openSettings,
                 onDismissBanner = controller::dismissBanner,
@@ -193,6 +229,33 @@ private fun PulseLaneRoot(
                 state = state,
                 onUpdateSettings = controller::updateSettings,
                 onRequestImport = launchImportPicker,
+                onBack = controller::navigateToLibrary,
+            )
+        }
+        is AppRoute.Editor -> {
+            LevelEditorScreen(
+                initialProject = route.project,
+                externalCoverPath = state.editorCoverPath,
+                externalBgmPath = state.editorBgmPath,
+                statusBanner = state.statusBanner,
+                onPickCover = { projectId ->
+                    pendingMediaProjectId = projectId
+                    pickCoverLauncher.launch(arrayOf("image/*"))
+                },
+                onPickBgm = { projectId ->
+                    pendingMediaProjectId = projectId
+                    pickBgmLauncher.launch(arrayOf("audio/*"))
+                },
+                onExportUsc = { project ->
+                    pendingExportProject = project
+                    val safeName = project.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "chart" }
+                    exportUscLauncher.launch("$safeName.usc")
+                },
+                onSave = { project ->
+                    controller.saveEditorProject(project).map { }
+                },
+                onTestPlay = controller::saveEditorProjectAndTestPlay,
+                onDismissBanner = controller::dismissBanner,
                 onBack = controller::navigateToLibrary,
             )
         }
